@@ -13,7 +13,7 @@ use SimpleXMLElement;
 class EasygiftsHandler extends ApiHandler
 {
     #region constants
-    private const URL = "https://www.easygifts.com.pl/data/webapi/pl/";
+    private const URL = "https://www.easygifts.com.pl/data/webapi2/pl/xml/";
     private const SUPPLIER_NAME = "Easygifts";
     public function getPrefix(): array { return ["EA", "ZS"]; }
     private const PRIMARY_KEY = "id";
@@ -121,66 +121,47 @@ class EasygiftsHandler extends ApiHandler
 
     private function getStockInfo(): Collection
     {
-        $res = Http::accept("text/xml")
-            ->get(self::URL . "xml/stocks.xml", [])
+        $stocks = Http::accept("text/xml")
+            ->get(self::URL . "stocks.xml", [])
             ->throwUnlessStatus(200)
             ->body();
-        $res = new SimpleXMLElement($res);
-        $res = collect($this->mapXml(fn($p) => $p, $res))
-            ->sort(fn ($a, $b) => intval($a->{self::PRIMARY_KEY}) <=> intval($b->{self::PRIMARY_KEY}));
+        $stocks = new SimpleXMLElement($stocks);
+        $stocks = collect($this->mapXml(fn($p) => $p, $stocks))
+            ->sort(fn ($a, $b) => (string) $a->{self::PRIMARY_KEY} <=> (string) $b->{self::PRIMARY_KEY});
 
-        return $res;
+        return $stocks;
     }
 
     private function getProductInfo(): array
     {
-        // prices
-        $prices = Http::acceptJson()
-            ->get(self::URL . "json/prices.json", [])
-            ->throwUnlessStatus(200)
-            ->collect();
-        $header = $prices[0];
-        $prices = $prices->skip(1)
-            ->map(fn($row) => array_combine($header, $row));
-
-        // products
-        $res = Http::accept("text/xml")
-            ->get(self::URL . "xml/offer.xml", [])
+        $products = Http::accept("text/xml")
+            ->get(self::URL . "offer.xml", [])
             ->throwUnlessStatus(200)
             ->body();
-        $res = preg_replace('/&(?!#?[a-z0-9]+;)/', '&amp;', $res); // remove conflicting characters
-        $res = new SimpleXMLElement($res);
-        $res = collect($this->mapXml(fn($p) => $p, $res))
-            ->sort(fn ($a, $b) => intval($a->baseinfo->{self::PRIMARY_KEY}) <=> intval($b->baseinfo->{self::PRIMARY_KEY}));
+        $products = new SimpleXMLElement($products);
+        $products = collect($this->mapXml(fn($p) => $p, $products))
+            ->sort(fn ($a, $b) => (string) $a->baseinfo->{self::SKU_KEY} <=> (string) $b->baseinfo->{self::SKU_KEY});
 
-        return [$res, $prices];
+        $prices = Http::accept("text/xml")
+            ->get(self::URL . "prices.xml", [])
+            ->throwUnlessStatus(200)
+            ->body();
+        $prices = new SimpleXMLElement($prices);
+        $prices = collect($this->mapXml(fn($p) => $p, $prices));
+
+        return [$products, $prices];
     }
 
     private function getMarkingInfo(): Collection
     {
-        $res = Http::acceptJson()
-            ->get(self::URL . "json/markgroups.json", [])
+        $markings = Http::accept("text/xml")
+            ->get(self::URL . "markings.xml", [])
             ->throwUnlessStatus(200)
-            ->collect();
+            ->body();
+        $markings = new SimpleXMLElement($markings);
+        $markings = collect($this->mapXml(fn($p) => $p, $markings));
 
-        $header = $res[0];
-        $price_headers = [];
-        foreach ($header as $i => $h) {
-            if (is_array($h)) {
-                $price_headers = $h;
-                $header[$i] = "Price";
-            }
-        }
-        $res = $res->skip(1)
-            ->map(fn($row) => array_combine(
-                $header,
-                array_map(
-                    fn ($cell) => is_array($cell) ? array_combine($price_headers, $cell) : $cell,
-                    $row
-                )
-            ));
-
-        return $res;
+        return $markings;
     }
     #endregion
 
@@ -196,8 +177,7 @@ class EasygiftsHandler extends ApiHandler
             "prices" => $prices,
         ] = $data;
 
-        $product = $products->firstWhere(fn ($p) => $p->baseinfo->{self::SKU_KEY} == $sku);
-        $price = $prices->firstWhere("ID", $product->baseinfo->{self::PRIMARY_KEY})["Price"];
+        $product = $products->firstWhere(fn ($p) => (string) $p->baseinfo->{self::SKU_KEY} == $sku);
 
         return $this->saveProduct(
             $product->baseinfo->{self::SKU_KEY},
@@ -205,7 +185,7 @@ class EasygiftsHandler extends ApiHandler
             $product->baseinfo->name,
             $product->baseinfo->intro,
             $this->getPrefixedId($product->baseinfo->code_short),
-            $price,
+            as_number((string) $prices->firstWhere(fn ($pr) => (string) $pr->{self::SKU_KEY} == (string) $product->baseinfo->{self::SKU_KEY})->price),
             collect($this->mapXml(fn($i) => $i?->__toString(), $product->images))->sort()->toArray(),
             collect($this->mapXml(fn($i) => $i?->__toString(), $product->images))->sort()->map(fn($img) => Str::replaceFirst('large-', 'small-', $img))->toArray(),
             Str::startsWith($product->baseinfo->{self::SKU_KEY}, $this->getPrefix())
@@ -236,13 +216,13 @@ class EasygiftsHandler extends ApiHandler
             "stocks" => $stocks,
         ] = $data;
 
-        $stock = $stocks->firstWhere(fn ($s) => $s->{self::SKU_KEY} == $sku);
+        $stock = $stocks->firstWhere(fn ($pr) => (string) $pr->{self::SKU_KEY} == $sku);
 
         if ($stock) return $this->saveStock(
             $this->getPrefixedId($sku),
-            (int) $stock->quantity_24h /* + (int) $stock->quantity_37days */,
+            (int) $stock->quantity_24h,
             (int) $stock->quantity_37days,
-            Carbon::today()->addDays(3)
+            ((string) $stock->delivery_date) ? Carbon::parse((string) $stock->delivery_date) : null
         );
         else return $this->saveStock($this->getPrefixedId($sku), 0);
     }
@@ -260,10 +240,10 @@ class EasygiftsHandler extends ApiHandler
             "markings" => $markings,
         ] = $data;
 
-        $product = $products->firstWhere(fn ($p) => $p->baseinfo->{self::SKU_KEY} == $sku);
+        $product = $products->firstWhere(fn ($p) => (string) $p->baseinfo->{self::SKU_KEY} == $sku);
 
-        foreach ($product->markgroups?->children() ?? [] as $technique) {
-            $marking = $markings->firstWhere("ID", $technique->id->__toString());
+        foreach ($product->markgroups->children() ?? [] as $technique) {
+            $marking = $markings->firstWhere(fn ($m) => (int) $m->baseinfo->id == (int) $technique->id);
             if (!$marking) continue;
 
             $ret[] = $this->saveMarking(
@@ -273,29 +253,29 @@ class EasygiftsHandler extends ApiHandler
                 $technique->marking_size?->__toString(),
                 null,
                 $marking["ColorsMax"] > 1
-                    ? collect(range(1, $marking["ColorsMax"]))
+                    ? collect(range(1, (int) $marking->colors_max))
                         ->mapWithKeys(fn ($i) => ["$i kolor" . ($i >= 5 ? "ów" : ($i == 1 ? "" : "y")) => [
                             "mod" => "*$i",
                             "include_setup" => true,
                         ]])
                         ->toArray()
                     : null,
-                collect($marking["Price"])
-                    ->filter(fn ($p, $label) => Str::startsWith($label, "Price From "))
+                collect(json_decode(json_encode($marking->prices->children()), true))
+                    ->filter(fn ($p, $label) => Str::startsWith($label, "price_from"))
                     ->mapWithKeys(fn ($p, $label) => [$label => [
-                        "price" => as_number($p) + as_number($marking["Price"]["Pakowanie"]),
+                        "price" => as_number($p) + as_number((string) $marking->price->pakowanie),
                     ]])
                     ->merge( // flat price defined for every quantity because packing price still has to count
-                        collect(range(1, $marking["Price"]["Ryczalt quantity"]))
-                            ->mapWithKeys(fn ($i) => ["Price From $i" => [
-                                "price" => as_number($marking["Price"]["Ryczalt price"]) + as_number($marking["Price"]["Pakowanie"]) * $i,
+                        collect(range(1, (int) $marking->price->ryczalt_quantity))
+                            ->mapWithKeys(fn ($i) => ["price_from$i" => [
+                                "price" => as_number((string) $marking->price->ryczalt_price) + as_number((string) $marking->price->pakowanie) * $i,
                                 "flat" => true,
                             ]])
                     )
-                    ->mapWithKeys(fn ($p, $label) => [Str::afterLast($label, "Price From ") => $p])
+                    ->mapWithKeys(fn ($p, $label) => [Str::afterLast($label, "price_from") => $p])
                     ->sortBy(fn ($p, $label) => intval($label))
                     ->toArray(),
-                as_number($marking["Price"]["Przygotowanie"])
+                as_number((string) $marking->price->przygotowanie),
             );
         }
 

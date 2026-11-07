@@ -13,7 +13,7 @@ use SimpleXMLElement;
 class MacmaHandler extends ApiHandler
 {
     #region constants
-    private const URL = "http://macma.pl/data/webapi/pl/xml/";
+    private const URL = "http://macma.pl/data/webapi2/pl/xml/";
     private const SUPPLIER_NAME = "Macma";
     public function getPrefix(): string { return "MC"; }
     private const PRIMARY_KEY = "id";
@@ -155,7 +155,7 @@ class MacmaHandler extends ApiHandler
     private function getMarkingInfo(): Collection
     {
         $markings = Http::accept("text/xml")
-            ->get(self::URL . "markgroups.xml", [])
+            ->get(self::URL . "markings.xml", [])
             ->throwUnlessStatus(200)
             ->body();
         $markings = new SimpleXMLElement($markings);
