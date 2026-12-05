@@ -31,6 +31,11 @@ class SynchronizeJob implements ShouldQueue
      */
     public function handle(): void
     {
+        // synchronizacja wyłączona w godzinach backupu
+        if (now()->hour >= 1 && now()->hour < 3) {
+            return;
+        }
+
         $sync_data = ProductSynchronization::find($this->supplier_name);
         if (
             !$sync_data->product_import_enabled

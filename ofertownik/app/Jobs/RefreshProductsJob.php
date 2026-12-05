@@ -30,6 +30,11 @@ class RefreshProductsJob implements ShouldQueue
      */
     public function handle(): void
     {
+        // synchronizacja wyłączona w godzinach backupu
+        if (now()->hour >= 1 && now()->hour < 3) {
+            return;
+        }
+
         $status = $this->status();
 
         $this->log("Refreshing products started");
