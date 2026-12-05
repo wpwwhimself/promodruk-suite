@@ -14,9 +14,13 @@ return [
                 /*
                  * The list of directories and files that will be included in the backup.
                  */
-                'include' => [
-                    base_path(),
-                ],
+                'include' => array_map(
+                    fn ($path) => base_path($path),
+                    array_filter(array_merge([
+                        "storage/app",
+                        "storage/logs",
+                    ])),
+                ),
 
                 /*
                  * These directories and files will be excluded from the backup.
