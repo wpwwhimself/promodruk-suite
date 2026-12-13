@@ -28,7 +28,13 @@ class CleanQueryFilesJob implements ShouldQueue
      */
     public function handle(): void
     {
-        Log::info("Cleaning query files...");
+        // synchronizacja wyłączona w godzinach backupu
+        if (now()->hour >= 1 && now()->hour < 3) {
+            $this->log("Backup may be working, I sleep");
+            return;
+        }
+
+        $this->log("Cleaning query files...");
 
         foreach ([
             ["temporary", "public/attachments/temp"],
@@ -38,7 +44,7 @@ class CleanQueryFilesJob implements ShouldQueue
                 if (Carbon::parse(Storage::lastModified($file))->gt(
                     now()->subHours(setting("old_query_files_hours_$type"))
                 )) continue;
-                Log::debug("QF> - Deleting $file");
+                $this->log("Deleting $file", "debug");
                 Storage::delete($file);
             }
 
@@ -48,6 +54,11 @@ class CleanQueryFilesJob implements ShouldQueue
             }
         }
 
-        Log::info("QF> - Done");
+        $this->log("Done");
+    }
+
+    private function log($message, $lvl = "info", $context = [])
+    {
+        Log::$lvl("🧹 $message", $context);
     }
 }

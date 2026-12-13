@@ -32,6 +32,7 @@ class RefreshProductsJob implements ShouldQueue
     {
         // synchronizacja wyłączona w godzinach backupu
         if (now()->hour >= 1 && now()->hour < 3) {
+            $this->log("Backup may be working, I sleep");
             return;
         }
 
